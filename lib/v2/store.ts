@@ -104,9 +104,10 @@ export const useV2Store = create<V2State>((set, get) => ({
   venueName: "Tumble Jungle",
   rates: [
     { minutes: 30, amountNu: 200 },
-    { minutes: 60, amountNu: 350 },
-    { minutes: 90, amountNu: 480 },
-    { minutes: 120, amountNu: 600 },
+    { minutes: 60, amountNu: 300 },
+    { minutes: 120, amountNu: 500 },
+    { minutes: 180, amountNu: 750 },
+    { minutes: 240, amountNu: 1000 },
   ],
   extraPerMinNu: 10,
   bankPayload: "",

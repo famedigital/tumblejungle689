@@ -116,7 +116,18 @@ export function AdmissionView({ onSuccess, variant = "default" }: Props) {
 
   const selectedRate = rates.find((r) => r.minutes === selectedMinutes) || {
     minutes: selectedMinutes,
-    amountNu: selectedMinutes === 30 ? 200 : selectedMinutes === 60 ? 350 : 480,
+    amountNu:
+      selectedMinutes === 30
+        ? 200
+        : selectedMinutes === 60
+          ? 300
+          : selectedMinutes === 120
+            ? 500
+            : selectedMinutes === 180
+              ? 750
+              : selectedMinutes === 240
+                ? 1000
+                : 300,
   };
 
   const socksNu = 50;
@@ -129,9 +140,10 @@ export function AdmissionView({ onSuccess, variant = "default" }: Props) {
       ? rates
       : [
           { minutes: 30, amountNu: 200 },
-          { minutes: 60, amountNu: 350 },
-          { minutes: 90, amountNu: 480 },
-          { minutes: 120, amountNu: 600 },
+          { minutes: 60, amountNu: 300 },
+          { minutes: 120, amountNu: 500 },
+          { minutes: 180, amountNu: 750 },
+          { minutes: 240, amountNu: 1000 },
         ];
 
   const staticPayload = staticFromSettings({
