@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useV2Store } from "@/lib/v2/store";
 import type { VisitView } from "@/lib/types";
+import { isPlayVisit } from "@/lib/visit-rules";
 import { TopBar } from "@/components/v2/TopBar";
 import { AdmissionView } from "@/components/v2/AdmissionView";
 import { FloorRadar } from "@/components/v2/FloorRadar";
@@ -12,6 +13,7 @@ import { StaffDeviceSetupModal } from "@/components/v2/StaffDeviceSetupModal";
 import { LiveAuditDrawer } from "@/components/v2/LiveAuditDrawer";
 import { AdminHubModal } from "@/components/v2/AdminHubModal";
 import { CounterPrintBridge } from "@/components/v2/CounterPrintBridge";
+import { PlaytimeAlarmMonitor } from "@/components/v2/PlaytimeAlarmMonitor";
 import { RecentDrawer } from "@/components/v2/RecentDrawer";
 import { TimeUpDrawer } from "@/components/v2/TimeUpDrawer";
 import { FindDialog } from "@/components/v2/FindDialog";
@@ -89,6 +91,22 @@ export default function V2HandheldPos() {
     }
   }, [staff]);
 
+  const prevOtCountRef = useRef(0);
+  useEffect(() => {
+    const otCount = visits.filter(
+      (v) =>
+        v.status === "open" &&
+        isPlayVisit(v) &&
+        !v.leftAt &&
+        !String(v.phone || "").startsWith("F") &&
+        new Date(v.paidUntil).getTime() < Date.now(),
+    ).length;
+    if (otCount > 0 && prevOtCountRef.current === 0) {
+      setIsTimeUpOpen(true);
+    }
+    prevOtCountRef.current = otCount;
+  }, [visits]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -143,6 +161,7 @@ export default function V2HandheldPos() {
       />
 
       <CounterPrintBridge />
+      <PlaytimeAlarmMonitor onOpenTimeUp={() => setIsTimeUpOpen(true)} />
 
       {/* DESKTOP — calm two panes; only lists scroll (hidden bars) */}
       <div className="hidden md:grid flex-1 min-h-0 max-w-[1600px] w-full mx-auto p-3 gap-3 grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)] overflow-hidden relative">
@@ -179,10 +198,8 @@ export default function V2HandheldPos() {
                   </button>
                 </div>
                 <div className="min-h-0 flex-1 overflow-hidden">
-                  <AdmissionView
-                    variant="desk"
-                    onSuccess={() => setShowDesktopAdmit(false)}
-                  />
+                  {/* Stay open after admit so desk can queue the next family. */}
+                  <AdmissionView variant="desk" />
                 </div>
               </div>
             ) : null}
@@ -216,11 +233,8 @@ export default function V2HandheldPos() {
       {/* MOBILE */}
       <main className="till-scroll md:hidden flex-1 min-h-0 pb-20 flex flex-col overflow-y-auto overscroll-contain">
         {activeTab === "admit" && (
-          <AdmissionView
-            onSuccess={() => {
-              setActiveTab("radar");
-            }}
-          />
+          // Stay on Admit after success — form clears for the next family.
+          <AdmissionView />
         )}
 
         {activeTab === "radar" && (
@@ -334,6 +348,26 @@ export default function V2HandheldPos() {
         onClose={() => setIsTimeUpOpen(false)}
         onSettle={(v) => setSelectedVisitForCheckout(v)}
         onExtend={(v) => setExtendVisit(v)}
+        onClear={async (v) => {
+          const res = await fetch("/api/v2/visit-action", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ visitId: v.id, action: "clear" }),
+          });
+          const data = await res.json().catch(() => null);
+          if (!res.ok) throw new Error(data?.error || "Clear failed");
+          await bootstrap();
+        }}
+        onHold={async (v) => {
+          const res = await fetch("/api/v2/visit-action", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ visitId: v.id, action: "hold" }),
+          });
+          const data = await res.json().catch(() => null);
+          if (!res.ok) throw new Error(data?.error || "Hold failed");
+          await bootstrap();
+        }}
       />
 
       <FindDialog

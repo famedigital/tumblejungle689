@@ -1,12 +1,15 @@
 "use client";
 
-// Non-blocking Web Audio synthesized soundscape for Tumble Jungle
+// Non-blocking Web Audio synthesized soundscape + Haptic Vibration for Tumble Jungle
 let audioCtx: AudioContext | null = null;
+let unlocked = false;
 
 function getContext(): AudioContext | null {
   if (typeof window === "undefined") return null;
   if (!audioCtx) {
-    const AudioContextClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const AudioContextClass =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (AudioContextClass) {
       audioCtx = new AudioContextClass();
     }
@@ -14,7 +17,58 @@ function getContext(): AudioContext | null {
   if (audioCtx && audioCtx.state === "suspended") {
     audioCtx.resume().catch(() => undefined);
   }
+  if (audioCtx && audioCtx.state === "running") {
+    unlocked = true;
+  }
   return audioCtx;
+}
+
+/** Call inside a user gesture (tap/click/keydown) to unlock Web Audio on iOS & Android */
+export function unlockAudio(): boolean {
+  const ctx = getContext();
+  if (!ctx) return false;
+  try {
+    if (ctx.state === "suspended") {
+      void ctx.resume();
+    }
+    // Play 1-sample silent buffer to satisfy iOS Safari / Chrome autoplay policy
+    const buffer = ctx.createBuffer(1, 1, 22050);
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(ctx.destination);
+    source.start(0);
+    unlocked = ctx.state === "running" || unlocked;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function isAudioUnlocked(): boolean {
+  if (audioCtx && audioCtx.state === "running") return true;
+  return unlocked;
+}
+
+/** Trigger phone haptic vibration (Android Chrome / supported mobile browsers) */
+export function triggerVibrate(pattern: number | number[]): boolean {
+  if (typeof navigator === "undefined" || typeof navigator.vibrate !== "function") {
+    return false;
+  }
+  try {
+    return navigator.vibrate(pattern);
+  } catch {
+    return false;
+  }
+}
+
+export function stopVibrate() {
+  if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+    try {
+      navigator.vibrate(0);
+    } catch {
+      /* ignore */
+    }
+  }
 }
 
 export function isAudioMuted(): boolean {
@@ -52,27 +106,63 @@ export function playCheckInChime() {
   });
 }
 
-/** Gentle double ping alert when a jumper's time has 5 or 0 minutes left */
+/** Attention chime + phone vibration when a jumper's playtime is about to finish (≤5 min left) */
 export function playTimeUpWarning() {
+  triggerVibrate([250, 120, 250, 120, 400]);
   if (isAudioMuted()) return;
   const ctx = getContext();
   if (!ctx) return;
 
-  [880, 784].forEach((freq, idx) => {
+  const tones = [
+    { freq: 880, at: 0, dur: 0.18 },
+    { freq: 1046.5, at: 0.2, dur: 0.18 },
+    { freq: 880, at: 0.4, dur: 0.28 },
+  ];
+  tones.forEach(({ freq, at, dur }) => {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = "triangle";
-    osc.frequency.setValueAtTime(freq, ctx.currentTime + idx * 0.15);
+    osc.frequency.setValueAtTime(freq, ctx.currentTime + at);
 
-    gain.gain.setValueAtTime(0, ctx.currentTime + idx * 0.15);
-    gain.gain.linearRampToValueAtTime(0.15, ctx.currentTime + idx * 0.15 + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + idx * 0.15 + 0.28);
+    gain.gain.setValueAtTime(0, ctx.currentTime + at);
+    gain.gain.linearRampToValueAtTime(0.24, ctx.currentTime + at + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + at + dur);
 
     osc.connect(gain);
     gain.connect(ctx.destination);
 
-    osc.start(ctx.currentTime + idx * 0.15);
-    osc.stop(ctx.currentTime + idx * 0.15 + 0.29);
+    osc.start(ctx.currentTime + at);
+    osc.stop(ctx.currentTime + at + dur + 0.02);
+  });
+}
+
+/** Louder repeating alarm + strong vibration when playtime is up / overdue — staff must Hold or clear */
+export function playTimeUpAlarm() {
+  triggerVibrate([400, 150, 400, 150, 400, 250, 600]);
+  if (isAudioMuted()) return;
+  const ctx = getContext();
+  if (!ctx) return;
+
+  const pulses = [
+    { freq: 880, at: 0 },
+    { freq: 1175, at: 0.18 },
+    { freq: 880, at: 0.36 },
+    { freq: 1175, at: 0.54 },
+    { freq: 880, at: 0.78 },
+    { freq: 1175, at: 0.96 },
+  ];
+  pulses.forEach(({ freq, at }) => {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "square";
+    osc.frequency.setValueAtTime(freq, ctx.currentTime + at);
+    gain.gain.setValueAtTime(0, ctx.currentTime + at);
+    gain.gain.linearRampToValueAtTime(0.26, ctx.currentTime + at + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + at + 0.22);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(ctx.currentTime + at);
+    osc.stop(ctx.currentTime + at + 0.24);
   });
 }
 

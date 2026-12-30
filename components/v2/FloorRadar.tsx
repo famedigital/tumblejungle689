@@ -1,10 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useV2Store } from "@/lib/v2/store";
 import type { VisitView } from "@/lib/types";
-import { canClearPlay, canFloorDrop, isPlayVisit } from "@/lib/visit-rules";
-import { playTimeUpWarning } from "@/lib/audio/sounds";
+import { canClearPlay, canFloorDrop, isPlayVisit, unpaidFood, unpaidPlay } from "@/lib/visit-rules";
 import { PlayPass } from "@/components/play-pass";
 import { PrintPortal } from "@/components/print-portal";
 import { thermalPrint } from "@/lib/print-station";
@@ -35,7 +34,6 @@ export function FloorRadar({
   isAdmin?: boolean;
 }) {
   const visits = useV2Store((s) => s.visits);
-  const extraPerMinNu = useV2Store((s) => s.extraPerMinNu);
   const venueName = useV2Store((s) => s.venueName);
   const bootstrap = useV2Store((s) => s.bootstrap);
   const removeVisitLocal = useV2Store((s) => s.removeVisitLocal);
@@ -44,24 +42,11 @@ export function FloorRadar({
   const [menuId, setMenuId] = useState<number | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [passPrint, setPassPrint] = useState<{ visit: VisitView; qr: string } | null>(null);
-  const warnedRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 10000);
     return () => clearInterval(timer);
   }, []);
-
-  useEffect(() => {
-    for (const visit of visits) {
-      if (visit.status !== "open" || !isPlayVisit(visit)) continue;
-      const left = Math.round((new Date(visit.paidUntil).getTime() - now) / 60000);
-      if (left <= 10 && left >= -5 && !warnedRef.current.has(visit.code)) {
-        warnedRef.current.add(visit.code);
-        playTimeUpWarning();
-      }
-      if (left > 15) warnedRef.current.delete(visit.code);
-    }
-  }, [visits, now]);
 
   useEffect(() => {
     if (!passPrint) return;
@@ -118,9 +103,10 @@ export function FloorRadar({
   };
 
   const clearFloor = async (visit: VisitView) => {
-    const foodDue = visit.lines.filter((l) => !l.paid).reduce((s, l) => s + l.amountNu, 0);
-    const playDue = visit.blocks.filter((b) => !b.paid).reduce((s, b) => s + b.amountNu, 0);
-    if (foodDue + playDue > 0 || visit.dueNu > 0) {
+    const foodDue = unpaidFood(visit);
+    const playDue = unpaidPlay(visit);
+    // OT is not client due — only food / unpaid play block clear.
+    if (foodDue + playDue > 0) {
       onSelectForCheckout(visit);
       return;
     }
@@ -175,7 +161,7 @@ export function FloorRadar({
             const diffMin = Math.round((new Date(visit.paidUntil).getTime() - now) / 60000);
             const isOvertime = isPlayVisit(visit) && diffMin < 0;
             const isEndingSoon = isPlayVisit(visit) && diffMin >= 0 && diffMin <= 10;
-            const overtimeNu = isOvertime ? Math.abs(diffMin) * (extraPerMinNu || 10) : 0;
+            const moneyDue = unpaidFood(visit) + unpaidPlay(visit);
             const clearOk = canClearPlay(visit, now);
             const dropOk = canFloorDrop(visit, now);
             const playOk = isPlayVisit(visit);
@@ -235,20 +221,16 @@ export function FloorRadar({
                         {isOvertime ? `${Math.abs(diffMin)}m over` : `${diffMin}m`}
                       </span>
                       {isOvertime ? (
-                        <p className="text-[9px] font-semibold opacity-90">~Nu. {overtimeNu}</p>
+                        <p className="text-[9px] font-semibold opacity-90">Staff — stop play</p>
                       ) : null}
                     </div>
                   ) : null}
                 </div>
 
-                {isOvertime && onExtend ? (
-                  <button
-                    type="button"
-                    onClick={() => onExtend(visit)}
-                    className="mt-2.5 w-full py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold active:scale-[0.985] transition"
-                  >
-                    Fix overtime
-                  </button>
+                {isOvertime && !visit.leftAt ? (
+                  <p className="mt-2 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                    Time up — not charged. Hold or end play now.
+                  </p>
                 ) : null}
 
                 {visit.lines.length > 0 ? (
@@ -262,21 +244,23 @@ export function FloorRadar({
                   disabled={busyId === visit.id}
                   onClick={() => void clearFloor(visit)}
                   className={`mt-2.5 w-full py-2.5 rounded-lg text-xs font-bold active:scale-[0.985] inline-flex items-center justify-center gap-1.5 ${
-                    clearOk || visit.dueNu <= 0
-                      ? "bg-slate-900 hover:bg-slate-800 dark:bg-emerald-700 dark:hover:bg-emerald-600 text-white"
+                    clearOk
+                      ? isOvertime
+                        ? "bg-rose-600 hover:bg-rose-500 text-white"
+                        : "bg-slate-900 hover:bg-slate-800 dark:bg-emerald-700 dark:hover:bg-emerald-600 text-white"
                       : "bg-amber-600 hover:bg-amber-500 text-white"
                   }`}
                 >
                   <LogOut className="h-3.5 w-3.5" />
-                  {clearOk || visit.dueNu <= 0
+                  {clearOk
                     ? visit.leftAt
                       ? "Clear from floor"
                       : "End play & clear"
-                    : `Settle Nu. ${visit.dueNu} to clear`}
+                    : `Settle Nu. ${moneyDue} to clear`}
                 </button>
 
                 <div className="mt-2.5 flex items-center gap-1.5">
-                  {playOk && onExtend && !isOvertime ? (
+                  {playOk && onExtend ? (
                     <button
                       type="button"
                       onClick={() => onExtend(visit)}
@@ -285,7 +269,7 @@ export function FloorRadar({
                       <Timer className="h-3.5 w-3.5" /> Extend
                     </button>
                   ) : null}
-                  {playOk && !visit.leftAt && !clearOk ? (
+                  {playOk && !visit.leftAt ? (
                     <button
                       type="button"
                       disabled={busyId === visit.id}
@@ -302,7 +286,7 @@ export function FloorRadar({
                   >
                     <Utensils className="h-3.5 w-3.5" /> Food
                   </button>
-                  {!clearOk ? (
+                  {moneyDue > 0 ? (
                     <button
                       type="button"
                       onClick={() => onSelectForCheckout(visit)}
