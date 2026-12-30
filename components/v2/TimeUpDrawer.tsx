@@ -4,24 +4,30 @@ import { useEffect, useMemo, useState } from "react";
 import { useV2Store } from "@/lib/v2/store";
 import type { VisitView } from "@/lib/types";
 import { formatPhone } from "@/lib/format";
+import { unpaidFood, unpaidPlay } from "@/lib/visit-rules";
 import { whatsAppChat, rememberChat, sentIdsFrom, readSentSnapshot } from "@/lib/whatsapp";
-import { AlertTriangle, X, MessageCircle, QrCode, Timer } from "lucide-react";
+import { AlertTriangle, X, MessageCircle, QrCode, Timer, LogOut, Pause } from "lucide-react";
 
 export function TimeUpDrawer({
   isOpen,
   onClose,
   onSettle,
   onExtend,
+  onClear,
+  onHold,
 }: {
   isOpen: boolean;
   onClose: () => void;
   onSettle: (visit: VisitView) => void;
   onExtend?: (visit: VisitView) => void;
+  onClear?: (visit: VisitView) => void;
+  onHold?: (visit: VisitView) => void;
 }) {
   const visits = useV2Store((s) => s.visits);
   const venueName = useV2Store((s) => s.venueName);
   const [sentSnap, setSentSnap] = useState(() => readSentSnapshot());
   const [now, setNow] = useState(() => Date.now());
+  const [busyId, setBusyId] = useState<number | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -53,6 +59,28 @@ export function TimeUpDrawer({
 
   const sentIds = sentIdsFrom(sentSnap);
 
+  const runClear = async (visit: VisitView) => {
+    if (!onClear) return;
+    setBusyId(visit.id);
+    try {
+      await onClear(visit);
+      onClose();
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const runHold = async (visit: VisitView) => {
+    if (!onHold) return;
+    setBusyId(visit.id);
+    try {
+      await onHold(visit);
+      onClose();
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   if (!isOpen) return null;
 
   return (
@@ -74,6 +102,9 @@ export function TimeUpDrawer({
         </div>
 
         <div className="flex-1 overflow-y-auto p-3 space-y-4">
+          <p className="text-[11px] text-slate-600 dark:text-slate-400 px-0.5">
+            Late stop is staff — parents are not charged OT. Hold or end play now.
+          </p>
           <section className="space-y-2">
             <p className="text-[11px] font-bold uppercase tracking-wider text-rose-600">Overtime</p>
             {rows.length === 0 ? (
@@ -82,6 +113,7 @@ export function TimeUpDrawer({
               rows.map(({ item, left }) => {
                 const over = Math.abs(left);
                 const sent = sentIds.includes(item.id);
+                const moneyDue = unpaidFood(item) + unpaidPlay(item);
                 return (
                   <div
                     key={item.id}
@@ -95,26 +127,34 @@ export function TimeUpDrawer({
                         <p className="text-[11px] text-slate-600 dark:text-slate-400">
                           {item.code} · {formatPhone(item.phone)} · {item.childCount} kid
                           {item.childCount === 1 ? "" : "s"} · {over}m over
+                          {item.leftAt ? " · Held" : ""}
                         </p>
                       </div>
                       <span className="text-xs font-mono font-bold text-rose-700 dark:text-rose-300">
                         {over}m
                       </span>
                     </div>
-                    <div className="flex gap-2">
-                      <a
-                        href={whatsAppChat(item.phone, venueName || "Tumble Jungle", over)}
-                        target="_blank"
-                        rel="noreferrer"
-                        onClick={() => {
-                          rememberChat(item.id);
-                          setSentSnap(readSentSnapshot());
-                        }}
-                        className="flex-1 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold flex items-center justify-center gap-1.5 text-slate-700 dark:text-slate-200"
-                      >
-                        <MessageCircle className="h-3.5 w-3.5" />
-                        {sent ? "Sent" : "WhatsApp"}
-                      </a>
+                    <div className="flex flex-wrap gap-2">
+                      {onClear && moneyDue <= 0 ? (
+                        <button
+                          type="button"
+                          disabled={busyId === item.id}
+                          onClick={() => void runClear(item)}
+                          className="flex-1 min-w-[7rem] py-2 rounded-xl bg-rose-600 text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                        >
+                          <LogOut className="h-3.5 w-3.5" /> End play & clear
+                        </button>
+                      ) : null}
+                      {onHold && !item.leftAt ? (
+                        <button
+                          type="button"
+                          disabled={busyId === item.id}
+                          onClick={() => void runHold(item)}
+                          className="flex-1 min-w-[5rem] py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold flex items-center justify-center gap-1.5 text-slate-700 dark:text-slate-200"
+                        >
+                          <Pause className="h-3.5 w-3.5" /> Hold
+                        </button>
+                      ) : null}
                       {onExtend ? (
                         <button
                           type="button"
@@ -122,9 +162,9 @@ export function TimeUpDrawer({
                             onExtend(item);
                             onClose();
                           }}
-                          className="flex-1 py-2 rounded-xl bg-amber-500 text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                          className="flex-1 min-w-[5rem] py-2 rounded-xl bg-amber-500 text-white text-xs font-bold flex items-center justify-center gap-1.5"
                         >
-                          <Timer className="h-3.5 w-3.5" /> Fix / Extend
+                          <Timer className="h-3.5 w-3.5" /> Extend
                         </button>
                       ) : null}
                       <button
@@ -133,10 +173,25 @@ export function TimeUpDrawer({
                           onSettle(item);
                           onClose();
                         }}
-                        className="flex-1 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                        className={`flex-1 min-w-[5rem] py-2 rounded-xl text-white text-xs font-bold flex items-center justify-center gap-1.5 ${
+                          moneyDue > 0 ? "bg-emerald-600 hover:bg-emerald-500" : "bg-amber-600 hover:bg-amber-500"
+                        }`}
                       >
-                        <QrCode className="h-3.5 w-3.5" /> Settle
+                        <QrCode className="h-3.5 w-3.5" /> {moneyDue > 0 ? `Settle Nu. ${moneyDue}` : "Add extra"}
                       </button>
+                      <a
+                        href={whatsAppChat(item.phone, venueName || "Tumble Jungle", over)}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={() => {
+                          rememberChat(item.id);
+                          setSentSnap(readSentSnapshot());
+                        }}
+                        className="flex-1 min-w-[5rem] py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold flex items-center justify-center gap-1.5 text-slate-700 dark:text-slate-200"
+                      >
+                        <MessageCircle className="h-3.5 w-3.5" />
+                        {sent ? "Sent" : "WhatsApp"}
+                      </a>
                     </div>
                   </div>
                 );
@@ -152,20 +207,15 @@ export function TimeUpDrawer({
               <p className="text-sm text-slate-500 py-2 text-center">None ending soon.</p>
             ) : (
               ending.map(({ item, left }) => (
-                <button
+                <div
                   key={item.id}
-                  type="button"
-                  onClick={() => {
-                    onSettle(item);
-                    onClose();
-                  }}
                   className="w-full text-left rounded-2xl border border-amber-200 dark:border-amber-900/40 bg-amber-50/40 dark:bg-amber-950/20 px-3 py-2.5"
                 >
                   <p className="text-sm font-bold text-slate-900 dark:text-white">
                     {item.code} · {item.guardianName || formatPhone(item.phone)}
                   </p>
                   <p className="text-[11px] text-amber-800 dark:text-amber-300">{left}m left</p>
-                </button>
+                </div>
               ))
             )}
           </section>

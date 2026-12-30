@@ -82,6 +82,7 @@ interface V2State {
     journal?: string;
     payBank?: string;
     printReceipt: boolean;
+    extraCharges?: { label: string; amountNu: number }[];
   }) => Promise<{ ok: boolean; receiptNo?: number; error?: string }>;
 
   dispatchRemotePrint: (job: Omit<V2PrintJob, "id" | "timestamp" | "staffName" | "deviceLabel">) => Promise<void>;

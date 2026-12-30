@@ -665,10 +665,10 @@ function toVisit(
   const asOf = row.left_at ? new Date(row.left_at).getTime() : undefined;
   const overtime =
     row.status === "open" && rates && mappedBlocks.length > 0 ? quoteOvertime(row.paid_until, rates, asOf, extraPerMinNu) : null;
+  // OT is a staff miss — never include in client due (food + unpaid play only).
   const dueNu = quoteCharges(
     mappedBlocks.filter((block) => !block.paid).reduce((sum, block) => sum + block.amountNu, 0) +
-      mappedLines.filter((line) => !line.paid).reduce((sum, line) => sum + line.amountNu, 0) +
-      (overtime?.amountNu ?? 0),
+      mappedLines.filter((line) => !line.paid).reduce((sum, line) => sum + line.amountNu, 0),
     charges,
   ).dueNu;
   return {
@@ -1098,11 +1098,23 @@ export async function clearOpenVisit(visitId: number, actor: TillActor): Promise
     return leaveOnTime(visitId, actor);
   }
 
-  const settings = await getSettings();
-  const clock = visit.leftAt ? new Date(visit.leftAt).getTime() : Date.now();
-  const quote = quoteOvertime(visit.paidUntil, settings.rates, clock, settings.extraPerMinNu);
-  if (quote && quote.amountNu > 0) {
-    throw new Error(`Overtime Nu. ${quote.amountNu} — settle or Fix overtime, then clear.`);
+  // Overtime alone: staff late stop — waive OT (no client charge) and clear.
+  if (playIsOvertime(visit)) {
+    const settings = await getSettings();
+    const clock = visit.leftAt ? new Date(visit.leftAt).getTime() : Date.now();
+    const quote = quoteOvertime(visit.paidUntil, settings.rates, clock, settings.extraPerMinNu);
+    await tx(async (database) => {
+      await writeTillEvent(
+        database,
+        visit,
+        actor,
+        "waive",
+        quote?.amountNu ?? 0,
+        "OT waived — staff late stop",
+      );
+      await closeVisit(database, visitId);
+    });
+    return (await getVisitById(visitId))!;
   }
 
   await tx(async (database) => {
@@ -1487,27 +1499,31 @@ export async function payPlayDue(
   return (await getVisitById(visitId))!;
 }
 
+export type ManualExtraCharge = {
+  label: string;
+  amountNu: number;
+};
+
 export async function settleVisit(
   visitId: number,
   pay: PayMethod | { cashNu: number; bankNu: number },
   journal = "",
   payBank = "",
   receiptNo = 0,
+  extraCharges: ManualExtraCharge[] = [],
 ): Promise<VisitView> {
   const visit = await requireOpen(visitId);
   const foodDue = visit.lines.filter((line) => !line.paid).reduce((sum, line) => sum + line.amountNu, 0);
   const playDue = visit.blocks.filter((block) => !block.paid).reduce((sum, block) => sum + block.amountNu, 0);
+  const cleanExtras = extraCharges
+    .map((item) => ({
+      label: String(item.label || "Extra charge").trim() || "Extra charge",
+      amountNu: Math.round(Number(item.amountNu) || 0),
+    }))
+    .filter((item) => item.amountNu > 0);
+  const extraDue = cleanExtras.reduce((sum, item) => sum + item.amountNu, 0);
   const settings = await getSettings();
-  const quote = quoteOvertime(
-    visit.paidUntil,
-    settings.rates,
-    visit.leftAt ? new Date(visit.leftAt).getTime() : undefined,
-    settings.extraPerMinNu,
-  );
-  if (quote && quote.extraMinutes > 0 && quote.blocks.length === 0) {
-    throw new Error(`They stayed ${quote.extraMinutes} min past play time. Set a play rate before closing.`);
-  }
-  const charges = quoteCharges(foodDue + playDue + (quote?.amountNu ?? 0), chargeRatesOf(settings));
+  const charges = quoteCharges(foodDue + playDue + extraDue, chargeRatesOf(settings));
   const due = charges.dueNu;
   const parts = splitParts(due, pay);
   const pot = { cash: parts.cashNu, bank: parts.bankNu };
@@ -1522,9 +1538,15 @@ export async function settleVisit(
       await database.exec("UPDATE play_blocks SET paid = 1 WHERE visit_id = ? AND paid = 0", [visitId]);
       await payKind(database, visitId, "extension", playDue, pot, ref, payBank);
     }
-    if (quote && quote.amountNu > 0) {
-      await recordOvertime(database, visit, quote);
-      await payKind(database, visitId, "extension", quote.amountNu, pot, ref, payBank);
+    if (cleanExtras.length > 0) {
+      for (const extra of cleanExtras) {
+        await database.exec(
+          `INSERT INTO tab_lines (visit_id, name, qty, unit_nu, amount_nu, outlet, paid, fired_qty, delivered_qty, created_at)
+           VALUES (?, ?, 1, ?, ?, 'cafe', 1, 0, 0, ?)`,
+          [visitId, extra.label, extra.amountNu, extra.amountNu, closed],
+        );
+      }
+      await payKind(database, visitId, "extension", extraDue, pot, ref, payBank);
     }
     if (charges.serviceNu > 0) await payKind(database, visitId, "service", charges.serviceNu, pot, ref, payBank);
     if (charges.gstNu > 0) await payKind(database, visitId, "gst", charges.gstNu, pot, ref, payBank);

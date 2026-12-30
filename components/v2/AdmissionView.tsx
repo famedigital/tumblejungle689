@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useV2Store } from "@/lib/v2/store";
 import type { PayMethod, VisitView } from "@/lib/types";
 import { PayQr } from "@/components/pay-qr";
@@ -113,6 +113,7 @@ export function AdmissionView({ onSuccess, variant = "default" }: Props) {
     visit: VisitView;
     qr: string;
   } | null>(null);
+  const phoneRef = useRef<HTMLInputElement>(null);
 
   const selectedRate = rates.find((r) => r.minutes === selectedMinutes) || {
     minutes: selectedMinutes,
@@ -179,26 +180,41 @@ export function AdmissionView({ onSuccess, variant = "default" }: Props) {
     setIsSubmitting(false);
 
     if (res.ok && res.visit) {
-      setSubmittedMessage(`Pass ${res.visit.code} created — opening print…`);
+      const localPrint = forceLocalPrintDialog();
+      setSubmittedMessage(
+        localPrint
+          ? `Pass ${res.visit.code} created — opening print…`
+          : `Pass ${res.visit.code} created — sent to counter. Ready for next family.`,
+      );
       setPhone("");
       setGuardianName("");
       setChildCount(1);
       setSocksCount(0);
       setJournal("");
+      window.setTimeout(() => phoneRef.current?.focus(), 80);
 
-      try {
-        const url = `${window.location.origin}/t/${res.visit.code}`;
-        const mod = await import("qrcode");
-        const qr = await mod.toDataURL(url, {
-          margin: 1,
-          width: 360,
-          errorCorrectionLevel: "M",
-          color: { dark: "#1f4d3a", light: "#ffffff" },
-        });
-        setPassPrint({ visit: res.visit, qr });
-      } catch (err) {
-        console.warn("Pass QR failed:", err);
-        setPassPrint({ visit: res.visit, qr: "" });
+      if (!localPrint) {
+        // Phone/handheld: API already enqueued + broadcast print_job to counter.
+        // Stay on Admit — form is cleared for the next family.
+        window.setTimeout(() => {
+          setSubmittedMessage("");
+          onSuccess?.();
+        }, 2200);
+      } else {
+        try {
+          const url = `${window.location.origin}/t/${res.visit.code}`;
+          const mod = await import("qrcode");
+          const qr = await mod.toDataURL(url, {
+            margin: 1,
+            width: 360,
+            errorCorrectionLevel: "M",
+            color: { dark: "#1f4d3a", light: "#ffffff" },
+          });
+          setPassPrint({ visit: res.visit, qr });
+        } catch (err) {
+          console.warn("Pass QR failed:", err);
+          setPassPrint({ visit: res.visit, qr: "" });
+        }
       }
     } else {
       alert(res.error || "Failed to admit child.");
@@ -207,8 +223,12 @@ export function AdmissionView({ onSuccess, variant = "default" }: Props) {
 
   useEffect(() => {
     if (!passPrint) return;
+    if (!forceLocalPrintDialog()) {
+      const clearTimer = window.setTimeout(() => setPassPrint(null), 0);
+      return () => window.clearTimeout(clearTimer);
+    }
     const timer = window.setTimeout(() => {
-      void thermalPrint("sticker", { forceBrowser: forceLocalPrintDialog() })
+      void thermalPrint("sticker", { forceBrowser: true })
         .catch((err) => console.warn("Wristband print:", err))
         .finally(() => {
           window.setTimeout(() => {
@@ -233,6 +253,7 @@ export function AdmissionView({ onSuccess, variant = "default" }: Props) {
             <Phone className="h-3 w-3" /> Mobile
           </label>
           <input
+            ref={phoneRef}
             type="tel"
             required
             maxLength={8}
@@ -425,11 +446,11 @@ export function AdmissionView({ onSuccess, variant = "default" }: Props) {
         }`}
       >
         {isSubmitting ? <Sparkles className="h-4 w-4 animate-spin" /> : <Printer className="h-4 w-4" />}
-        <span>Admit &amp; Print Pass</span>
+        <span>{desk ? "Admit & Print Pass" : "Admit — send to counter"}</span>
       </button>
       {!desk ? (
         <p className="text-center text-[11px] text-slate-600 dark:text-slate-300 mt-1.5">
-          Opens the print dialog with the play pass / wristband slip.
+          Wristband prints at the counter. Form clears for the next family.
         </p>
       ) : null}
     </div>

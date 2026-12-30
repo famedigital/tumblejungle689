@@ -39,9 +39,9 @@ export function canFloorDrop(visit: VisitView, now = Date.now()): boolean {
   return true;
 }
 
-/** Paid play with no open food/play due — Clear button may still need OT settle if late. */
+/** Paid play with no open food/play due — OT alone does not block clear (staff late stop waived). */
 export function canClearPlay(visit: VisitView, now = Date.now()): boolean {
   if (unpaidFood(visit) !== 0 || unpaidPlay(visit) !== 0) return false;
   if (!isPlayVisit(visit)) return canFloorDrop(visit, now);
-  return canLeaveOnTime(visit, now) || visit.dueNu <= 0;
+  return true;
 }

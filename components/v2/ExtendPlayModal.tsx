@@ -38,8 +38,8 @@ export function ExtendPlayModal({
   const isOver = Boolean(overtime && overtime.extraMinutes > 0);
   const rate = rates.find((r) => r.minutes === minutes) || rates[0];
   const amount = (rate?.amountNu ?? 0) * Math.max(1, visit.childCount);
-  const dueNow = (overtime?.amountNu ?? 0) + unpaidFood(visit) + unpaidPlay(visit);
-  const billClear = unpaidFood(visit) === 0 && unpaidPlay(visit) === 0;
+  const dueNow = unpaidFood(visit) + unpaidPlay(visit);
+  const billClear = dueNow === 0;
   const canWaive = isOver && billClear && staff?.role === "admin";
   const canHold = isOver && !visit.leftAt;
 
@@ -146,10 +146,10 @@ export function ExtendPlayModal({
         {isOver && overtime ? (
           <div className="rounded-xl border border-rose-200 dark:border-rose-900/50 bg-rose-50 dark:bg-rose-950/30 px-2.5 py-2">
             <p className="font-sans text-xs font-bold text-rose-800 dark:text-rose-200">
-              +{overtime.extraMinutes}m over · {formatNu(overtime.amountNu)} OT
+              +{overtime.extraMinutes}m over — not charged to parent
             </p>
             <p className="font-sans text-[10px] leading-snug text-rose-700/90 dark:text-rose-300/90 mt-0.5">
-              Staff forgot to extend, hold, or close? Fix it here — keep playing, charge OT, freeze the clock, or waive.
+              Staff late stop. Extend if they keep playing (paid), Hold to freeze, or End play & clear on the floor.
             </p>
           </div>
         ) : null}
@@ -177,7 +177,7 @@ export function ExtendPlayModal({
           </div>
           <p className="font-sans text-[10px] leading-snug text-slate-600 dark:text-slate-400">
             {isOver
-              ? `+${minutes}m from now · OT ${formatNu(overtime?.amountNu ?? 0)} stays until settle/waive · new ≈ `
+              ? `+${minutes}m from now · timer finished (no auto charge) · new ≈ `
               : "Unpaid until settle · ≈ "}
             <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">{formatNu(amount)}</span>
           </p>
@@ -208,7 +208,7 @@ export function ExtendPlayModal({
                   className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold font-sans flex items-center justify-center gap-1.5 disabled:opacity-50 active:scale-[0.985]"
                 >
                   <QrCode className="h-3.5 w-3.5" aria-hidden />
-                  Charge OT & settle · {formatNu(dueNow)}
+                  Settle / Add extra charge · {formatNu(dueNow)}
                 </button>
               ) : null}
 

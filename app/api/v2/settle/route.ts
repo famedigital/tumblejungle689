@@ -15,6 +15,7 @@ export async function POST(req: Request) {
       staffName = "Floor Staff",
       deviceLabel = "Mobile Device",
       printReceipt = true,
+      extraCharges = [],
     } = body;
 
     if (!visitId) {
@@ -28,6 +29,8 @@ export async function POST(req: Request) {
       payMethod,
       String(journal || "").trim(),
       String(payBank || "").trim(),
+      0,
+      Array.isArray(extraCharges) ? extraCharges : [],
     );
 
     const settings = await getSettings();

@@ -27,22 +27,21 @@ export function extraCharge(extraMinutes: number, rates: Rate[], perMinNu = 0): 
   return Math.round((minutes * base.amountNu) / base.minutes);
 }
 
-export function quoteOvertime(paidUntil: string, rates: Rate[], now = Date.now(), perMinNu = 0): OvertimeQuote | null {
+export function quoteOvertime(paidUntil: string, _rates: Rate[], now = Date.now(), _perMinNu = 0): OvertimeQuote | null {
   const lateMs = now - new Date(paidUntil).getTime();
   if (lateMs <= 0) return null;
   const extraMinutes = Math.ceil(lateMs / 60_000);
-  const amountNu = extraCharge(extraMinutes, rates, perMinNu);
-  const blocks: OvertimeBlock[] = amountNu > 0 ? [{ minutes: extraMinutes, amountNu }] : [];
+  // Never auto-charge money when the timer finishes; extra fees are added manually at checkout.
   return {
     extraMinutes,
-    billedMinutes: extraMinutes,
-    amountNu,
-    blocks,
+    billedMinutes: 0,
+    amountNu: 0,
+    blocks: [],
   };
 }
 
 export function overtimeSentence(quote: OvertimeQuote): string {
   const stayed = `Stayed ${quote.extraMinutes} min past their play time.`;
-  if (quote.amountNu <= 0) return `${stayed} Set a play price before this extra time can be charged.`;
+  if (quote.amountNu <= 0) return `${stayed} Add an extra charge manually if needed.`;
   return `${stayed} Extra time ${formatNu(quote.amountNu)}, by the minute.`;
 }

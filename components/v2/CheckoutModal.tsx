@@ -10,6 +10,7 @@ import { formatPhone, formatWhen } from "@/lib/format";
 import { Receipt } from "@/components/receipt";
 import { PrintPortal } from "@/components/print-portal";
 import { thermalPrint } from "@/lib/print-station";
+import { isDesktopTill } from "@/lib/v2/print-local";
 import QRCode from "qrcode";
 import {
   X,
@@ -22,6 +23,7 @@ import {
   MessageCircle,
   FileCheck2,
   Trash2,
+  Plus,
 } from "lucide-react";
 
 type SlipData = {
@@ -39,11 +41,6 @@ type SlipData = {
   playPaidNote: string;
 };
 
-function isDesktopTill() {
-  if (typeof window === "undefined") return false;
-  return window.matchMedia("(min-width: 768px)").matches;
-}
-
 export function CheckoutModal({
   visit,
   onClose,
@@ -56,7 +53,6 @@ export function CheckoutModal({
   const venueName = useV2Store((s) => s.venueName);
   const bankPayload = useV2Store((s) => s.bankPayload);
   const payee = useV2Store((s) => s.payee);
-  const extraPerMinNu = useV2Store((s) => s.extraPerMinNu);
   const settleVisit = useV2Store((s) => s.settleVisit);
   const staff = useV2Store((s) => s.staff);
 
@@ -73,16 +69,30 @@ export function CheckoutModal({
   const [settledData, setSettledData] = useState<SlipData | null>(null);
   const [printBusy, setPrintBusy] = useState(false);
   const [printMsg, setPrintMsg] = useState("");
+  const [manualExtras, setManualExtras] = useState<{ id: string; label: string; amountNu: number }[]>([]);
+  const [showExtraForm, setShowExtraForm] = useState(() => {
+    if (!visit) return false;
+    const unpaid =
+      visit.lines.filter((l) => !l.paid).reduce((s, l) => s + l.amountNu, 0) +
+      visit.blocks.filter((b) => !b.paid).reduce((s, b) => s + b.amountNu, 0);
+    return unpaid === 0 && new Date(visit.paidUntil).getTime() < Date.now();
+  });
+  const [extraLabelInput, setExtraLabelInput] = useState("Extra charge");
+  const [extraAmountInput, setExtraAmountInput] = useState("");
   const autoPrintedRef = useRef(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [currentTime] = useState(() => Date.now());
 
-  const { isOvertime, overtimeNu, diffMin, unpaidPlayNu, unpaidFoodNu, totalDueNu } = useMemo(() => {
+  const manualExtraNu = useMemo(
+    () => manualExtras.reduce((sum, item) => sum + item.amountNu, 0),
+    [manualExtras],
+  );
+
+  const { isOvertime, diffMin, unpaidPlayNu, unpaidFoodNu, totalDueNu } = useMemo(() => {
     if (!visit) {
       return {
         isOvertime: false,
-        overtimeNu: 0,
         diffMin: 0,
         unpaidPlayNu: 0,
         unpaidFoodNu: 0,
@@ -92,20 +102,19 @@ export function CheckoutModal({
     const paidUntilMs = new Date(visit.paidUntil).getTime();
     const diff = Math.round((paidUntilMs - currentTime) / 60000);
     const ot = diff < 0;
-    const otNu = ot ? Math.abs(diff) * (extraPerMinNu || 10) : 0;
     const foodNu = visit.lines.filter((l) => !l.paid).reduce((sum, l) => sum + l.amountNu, 0);
     const playNu = visit.blocks.filter((b) => !b.paid).reduce((sum, b) => sum + b.amountNu, 0);
-    const total = Math.max(0, foodNu + playNu + otNu);
+    // Timer never auto-adds overtime charges; only manual extra charges are added.
+    const total = Math.max(0, foodNu + playNu + manualExtraNu);
 
     return {
       isOvertime: ot,
-      overtimeNu: otNu,
       diffMin: diff,
       unpaidPlayNu: playNu,
       unpaidFoodNu: foodNu,
       totalDueNu: total,
     };
-  }, [visit, currentTime, extraPerMinNu]);
+  }, [visit, currentTime, manualExtraNu]);
 
   useEffect(() => {
     if (!visit || totalDueNu <= 0 || !bankPayload) return;
@@ -217,9 +226,6 @@ export function CheckoutModal({
           amount: block.amountNu,
           paid: true,
         })),
-        ...(isOvertime && overtimeNu > 0
-          ? [{ name: `Extra ${Math.abs(diffMin)} min`, qty: 1, amount: overtimeNu, paid: true }]
-          : []),
         ...visit.lines
           .filter((line) => !line.paid)
           .map((line) => ({
@@ -228,6 +234,12 @@ export function CheckoutModal({
             amount: line.amountNu,
             paid: true,
           })),
+        ...manualExtras.map((extra) => ({
+          name: extra.label,
+          qty: 1,
+          amount: extra.amountNu,
+          paid: true,
+        })),
       ],
       cash,
       bank,
@@ -237,6 +249,18 @@ export function CheckoutModal({
         ? `Play pass paid at check-in (${prepaidPlay.map((block) => `${block.minutes} min`).join(", ")})`
         : "",
     };
+  };
+
+  const addManualExtra = (presetNu?: number) => {
+    const amt = Math.round(presetNu ?? Number(extraAmountInput));
+    if (!Number.isFinite(amt) || amt <= 0) return;
+    const label = extraLabelInput.trim() || "Extra charge";
+    setManualExtras((prev) => [
+      ...prev,
+      { id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, label, amountNu: amt },
+    ]);
+    setExtraAmountInput("");
+    setShowExtraForm(false);
   };
 
   const handleConfirmSettle = async () => {
@@ -249,6 +273,7 @@ export function CheckoutModal({
       journal: method === "bank_qr" ? journalInput.trim() : "",
       payBank: method === "bank_qr" ? selectedBank : "",
       printReceipt: true,
+      extraCharges: manualExtras.map(({ label, amountNu }) => ({ label, amountNu })),
     });
 
     setIsSubmitting(false);
@@ -276,9 +301,12 @@ export function CheckoutModal({
       childCount: visit.childCount,
       durationMinutes: visit.blocks?.[0]?.minutes || 60,
       playNu: unpaidPlayNu,
-      lines: visit.lines.map((l) => ({ name: l.name, qty: l.qty, amountNu: l.amountNu })),
-      overtimeNu: overtimeNu,
-      overtimeMin: isOvertime ? Math.abs(diffMin) : 0,
+      lines: [
+        ...visit.lines.map((l) => ({ name: l.name, qty: l.qty, amountNu: l.amountNu })),
+        ...manualExtras.map((e) => ({ name: e.label, qty: 1, amountNu: e.amountNu })),
+      ],
+      overtimeNu: 0,
+      overtimeMin: 0,
       totalPaidNu: settledData.amountNu,
       method,
       payBank: selectedBank,
@@ -455,6 +483,10 @@ export function CheckoutModal({
                         {payee} · Nu. {totalDueNu}
                       </p>
                     </>
+                  ) : totalDueNu <= 0 ? (
+                    <p className="text-xs text-slate-500 dark:text-slate-400 text-center px-3">
+                      No balance due (Nu. 0). Add a manual extra charge on the right if needed, or confirm to close.
+                    </p>
                   ) : (
                     <p className="text-xs text-slate-400 text-center px-2">Configure bank payload in Admin.</p>
                   )
@@ -487,12 +519,82 @@ export function CheckoutModal({
                       <span className="font-mono font-semibold">Nu. {unpaidFoodNu}</span>
                     </div>
                   ) : null}
-                  {isOvertime ? (
-                    <div className="flex justify-between text-rose-600 dark:text-rose-400 font-medium">
-                      <span>Overtime (+{Math.abs(diffMin)}m)</span>
-                      <span className="font-mono font-semibold">Nu. {overtimeNu}</span>
+                  {manualExtras.map((extra) => (
+                    <div key={extra.id} className="flex items-center justify-between text-amber-700 dark:text-amber-300">
+                      <span className="truncate pr-2">{extra.label}</span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="font-mono font-semibold">Nu. {extra.amountNu}</span>
+                        <button
+                          type="button"
+                          onClick={() => setManualExtras((prev) => prev.filter((item) => item.id !== extra.id))}
+                          className="text-slate-400 hover:text-rose-500 p-0.5"
+                          aria-label={`Remove ${extra.label}`}
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
                     </div>
+                  ))}
+                  {isOvertime ? (
+                    <p className="text-[11px] text-rose-600 dark:text-rose-400 font-medium">
+                      Timer finished ({Math.abs(diffMin)}m ago) — not auto-charged.
+                    </p>
                   ) : null}
+                  {showExtraForm ? (
+                    <div className="rounded-lg border border-amber-200 dark:border-amber-800/60 bg-amber-50/70 dark:bg-amber-950/20 p-2 space-y-1.5">
+                      <div className="flex flex-wrap gap-1">
+                        {[50, 100, 200, 300].map((amt) => (
+                          <button
+                            key={amt}
+                            type="button"
+                            onClick={() => addManualExtra(amt)}
+                            className="px-2 py-0.5 rounded bg-white dark:bg-slate-800 border border-amber-300 dark:border-amber-700 text-[11px] font-mono font-bold text-amber-800 dark:text-amber-200 hover:bg-amber-100"
+                          >
+                            +Nu.{amt}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          value={extraLabelInput}
+                          onChange={(e) => setExtraLabelInput(e.target.value)}
+                          placeholder="Reason (e.g. Extra play)"
+                          className="flex-1 min-w-0 px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] text-slate-900 dark:text-white"
+                        />
+                        <input
+                          type="number"
+                          min={1}
+                          value={extraAmountInput}
+                          onChange={(e) => setExtraAmountInput(e.target.value)}
+                          placeholder="Nu."
+                          className="w-20 px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-mono text-slate-900 dark:text-white"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => addManualExtra()}
+                          className="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-bold"
+                        >
+                          Add
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowExtraForm(false)}
+                          className="px-1.5 py-1 rounded text-slate-500 hover:text-slate-700 text-[11px]"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setShowExtraForm(true)}
+                      className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 dark:text-amber-300 hover:underline"
+                    >
+                      <Plus className="h-3 w-3" /> Add extra charge
+                    </button>
+                  )}
                   <div className="flex justify-between items-baseline pt-1.5 border-t border-slate-200 dark:border-slate-800">
                     <span className="text-sm font-bold text-slate-900 dark:text-white">Due</span>
                     <span className="font-mono font-black text-lg text-emerald-600 dark:text-emerald-400">

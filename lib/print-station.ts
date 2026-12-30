@@ -1,5 +1,7 @@
 "use client";
 
+import { isDesktopTill } from "@/lib/v2/print-local";
+
 export type PrintMode = "receipt" | "kot" | "ticket" | "sticker" | "day";
 
 const LS_ON = "tumble-print-agent-on";
@@ -120,9 +122,12 @@ export async function thermalPrint(
       return "station";
     }
     if (result === "disabled") {
-      // Station explicitly off in Admin — only then use system print dialog.
-      browserPrint(mode);
-      return "browser";
+      // Station off: desktop opens system dialog; phone never — counter has print_job.
+      if (isDesktopTill()) {
+        browserPrint(mode);
+        return "browser";
+      }
+      return "station";
     }
     // Station is on but queue failed — never open the Windows/Chrome dialog.
     throw new Error("Print queue failed. Keep Start Print Agent.bat open on the printer PC.");
@@ -133,8 +138,11 @@ export async function thermalPrint(
     throw new Error("Nothing on screen to print yet. Open the receipt, then Print again.");
   }
 
-  browserPrint(mode);
-  return "browser";
+  if (isDesktopTill()) {
+    browserPrint(mode);
+    return "browser";
+  }
+  return "station";
 }
 
 export async function enqueueTestPrint(): Promise<{ ok: boolean; error?: string }> {

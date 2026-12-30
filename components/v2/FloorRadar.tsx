@@ -229,7 +229,7 @@ export function FloorRadar({
 
                 {isOvertime && !visit.leftAt ? (
                   <p className="mt-2 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
-                    Time up — not charged. Hold or end play now.
+                    Playtime over — end for original paid amount, or tap Charge extra.
                   </p>
                 ) : null}
 
@@ -286,13 +286,17 @@ export function FloorRadar({
                   >
                     <Utensils className="h-3.5 w-3.5" /> Food
                   </button>
-                  {moneyDue > 0 ? (
+                  {moneyDue > 0 || (playOk && isOvertime) ? (
                     <button
                       type="button"
                       onClick={() => onSelectForCheckout(visit)}
-                      className="flex-1 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold active:scale-[0.985] inline-flex items-center justify-center gap-1 shadow-sm"
+                      className={`flex-1 py-2 rounded-lg text-white text-xs font-bold active:scale-[0.985] inline-flex items-center justify-center gap-1 shadow-sm ${
+                        moneyDue > 0
+                          ? "bg-emerald-600 hover:bg-emerald-500"
+                          : "bg-amber-600 hover:bg-amber-500"
+                      }`}
                     >
-                      <QrCode className="h-3.5 w-3.5" /> Settle
+                      <QrCode className="h-3.5 w-3.5" /> {moneyDue > 0 ? "Settle" : "Charge extra"}
                     </button>
                   ) : null}
                   <div className="relative">
